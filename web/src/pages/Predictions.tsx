@@ -1,203 +1,131 @@
 import { useState } from 'react'
 import clsx from 'clsx'
-import { ChevronRight } from 'lucide-react'
-import { api, type Matchup, type MatchupPrediction } from '../lib/api'
+import { ChevronDown, ChevronUp, Trophy } from 'lucide-react'
+import { api } from '../lib/api'
 import { useApi } from '../hooks/useApi'
 import { Card } from '../components/Card'
 import Spinner, { ErrorBox } from '../components/Spinner'
 
 export default function Predictions({ sport }: { sport: string }) {
   const { data, status, error, refetch } = useApi(
-    () => api.matchups(sport).then((r) => r.matchups),
+    () => api.matchups(sport),
     [sport]
   )
-  const [selected, setSelected] = useState<Matchup | null>(null)
+  const [expanded, setExpanded] = useState<string | null>(null)
 
   if (status === 'loading') return <Spinner label="Loading predictions..." />
   if (status === 'error') return <ErrorBox message={error!} onRetry={refetch} />
 
-  const matchups = data ?? []
+  const matchups = data?.matchups ?? []
 
   return (
     <div className="space-y-6">
       <div>
         <h2 className="text-2xl font-bold text-text-primary">Predictions</h2>
         <p className="text-sm text-text-secondary mt-1">
-          {sport.toUpperCase()} matchup win probabilities ({matchups.length} games)
+          {sport.toUpperCase()} matchup probabilities ({matchups.length} games)
         </p>
       </div>
-
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div className="grid gap-4">
         {matchups.map((m) => (
           <MatchupCard
-            key={`${m.home_team}-${m.away_team}`}
+            key={m.game_id}
             matchup={m}
-            isSelected={selected?.home_team === m.home_team && selected?.away_team === m.away_team}
-            onSelect={() => setSelected(m)}
+            isExpanded={expanded === m.game_id}
+            onToggle={() => setExpanded(expanded === m.game_id ? null : m.game_id)}
           />
         ))}
+        {matchups.length === 0 && (
+          <Card>
+            <p className="text-center text-text-muted py-6">No upcoming matchups found</p>
+          </Card>
+        )}
       </div>
-
-      {/* Detail panel */}
-      {selected && <DetailPanel matchup={selected} onClose={() => setSelected(null)} />}
     </div>
   )
 }
 
-function MatchupCard({
-  matchup,
-  isSelected,
-  onSelect,
-}: {
-  matchup: Matchup
-  isSelected: boolean
-  onSelect: () => void
-}) {
-  const homeWin = matchup.home_win_prob * 100
-  const awayWin = matchup.away_win_prob * 100
-  const homeFav = matchup.home_win_prob >= 0.5
+interface Matchup {
+  game_id: string
+  home_team: string
+  away_team: string
+  home_win_prob: number
+  away_win_prob: number
+  predicted_spread?: number
+  confidence?: number
+  home_elo?: number
+  away_elo?: number
+  home_name?: string
+  away_name?: string
+}
+
+function MatchupCard({ matchup: m, isExpanded, onToggle }: { matchup: Matchup; isExpanded: boolean; onToggle: () => void }) {
+  const homeWins = m.home_win_prob > 0.5
+  const homePct = Math.round(m.home_win_prob * 100)
+  const awayPct = Math.round(m.away_win_prob * 100)
 
   return (
-    <Card
-      hover
-      className={clsx(
-        'cursor-pointer transition-all',
-        isSelected && '!border-accent/40 shadow-lg shadow-accent/10'
-      )}
-    >
-      <div onClick={onSelect}>
-        {/* Teams */}
-        <div className="flex items-center justify-between">
-          <div className="flex-1">
-            <div className="flex items-center gap-2">
-              <span
-                className={clsx(
-                  'text-sm font-bold',
-                  homeFav ? 'text-green' : 'text-text-primary'
-                )}
-              >
-                {matchup.home_name || matchup.home_team}
-              </span>
-              <span className="text-[10px] text-text-muted px-1.5 py-0.5 rounded bg-surface-hover">
-                HOME
-              </span>
-            </div>
-            <p className="text-xs text-text-muted mt-0.5">{matchup.home_city}</p>
+    <Card className="!p-0 overflow-hidden">
+      <button onClick={onToggle} className="w-full text-left px-5 py-4 flex items-center gap-4 hover:bg-surface-hover/30 transition-colors">
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center gap-2">
+            <span className={clsx('text-sm font-bold', homeWins ? 'text-text-primary' : 'text-text-secondary')}>{m.home_name || m.home_team}</span>
+            {homeWins && <Trophy className="w-3.5 h-3.5 text-yellow-500" />}
+            <span className="text-[10px] font-medium text-accent bg-accent/10 px-1.5 py-0.5 rounded">HOME</span>
           </div>
-          <div className="text-center px-4">
-            <span className="text-xs text-text-muted">vs</span>
-          </div>
-          <div className="flex-1 text-right">
-            <span
-              className={clsx(
-                'text-sm font-bold',
-                !homeFav ? 'text-green' : 'text-text-primary'
-              )}
-            >
-              {matchup.away_name || matchup.away_team}
-            </span>
-            <p className="text-xs text-text-muted mt-0.5">{matchup.away_city}</p>
+          <div className="flex items-center gap-2 mt-1">
+            <span className={clsx('text-sm font-bold', !homeWins ? 'text-text-primary' : 'text-text-secondary')}>{m.away_name || m.away_team}</span>
+            {!homeWins && <Trophy className="w-3.5 h-3.5 text-yellow-500" />}
           </div>
         </div>
-
-        {/* Probability bar */}
-        <div className="mt-4">
-          <div className="flex items-center justify-between text-xs mb-1.5">
-            <span className={clsx('font-bold', homeFav ? 'text-green' : 'text-text-secondary')}>
-              {homeWin.toFixed(1)}%
-            </span>
-            <span className={clsx('font-bold', !homeFav ? 'text-green' : 'text-text-secondary')}>
-              {awayWin.toFixed(1)}%
-            </span>
+        <div className="w-48">
+          <div className="flex justify-between text-xs font-mono mb-1">
+            <span className="text-accent">{homePct}%</span>
+            <span className="text-cyan">{awayPct}%</span>
           </div>
           <div className="h-2 bg-surface-hover rounded-full overflow-hidden flex">
-            <div
-              className="h-full bg-gradient-to-r from-accent to-accent-bright transition-all duration-500"
-              style={{ width: `${homeWin}%` }}
-            />
-            <div
-              className="h-full bg-gradient-to-l from-cyan to-cyan/60 transition-all duration-500"
-              style={{ width: `${awayWin}%` }}
-            />
+            <div className="h-full bg-accent rounded-l-full transition-all duration-500" style={{ width: `${homePct}%` }} />
+            <div className="h-full bg-cyan rounded-r-full transition-all duration-500" style={{ width: `${awayPct}%` }} />
           </div>
         </div>
-
-        {/* Spread + confidence */}
-        <div className="flex items-center justify-between mt-3 pt-3 border-t border-border/50">
-          <div className="flex items-center gap-4">
-            <div>
-              <span className="text-[10px] text-text-muted uppercase">Spread</span>
-              <p className="text-xs font-mono font-bold text-text-primary">
-                {matchup.spread > 0 ? '+' : ''}{matchup.spread.toFixed(1)}
-              </p>
-            </div>
-            <div>
-              <span className="text-[10px] text-text-muted uppercase">Confidence</span>
-              <p className="text-xs font-mono font-bold text-text-primary">
-                {(matchup.confidence * 100).toFixed(0)}%
-              </p>
-            </div>
-          </div>
-          <ChevronRight className="w-4 h-4 text-text-muted" />
-        </div>
-      </div>
+        {isExpanded ? <ChevronUp className="w-4 h-4 text-text-muted" /> : <ChevronDown className="w-4 h-4 text-text-muted" />}
+      </button>
+      {isExpanded && <DetailPanel matchup={m} />}
     </Card>
   )
 }
 
-function DetailPanel({
-  matchup,
-  onClose,
-}: {
-  matchup: Matchup & Partial<MatchupPrediction>
-  onClose: () => void
-}) {
+function DetailPanel({ matchup: m }: { matchup: Matchup }) {
   return (
-    <Card className="animate-slide-up">
-      <div className="flex items-center justify-between mb-4">
-        <h3 className="text-sm font-semibold text-text-primary">Matchup Detail</h3>
-        <button
-          onClick={onClose}
-          className="text-xs text-text-muted hover:text-text-primary transition-colors"
-        >
-          Close
-        </button>
-      </div>
-
-      <div className="grid grid-cols-3 gap-4 text-center">
-        <div>
-          <p className="text-lg font-bold text-text-primary">{matchup.home_team}</p>
-          <p className="text-xs text-text-muted">Home</p>
-          <p className="text-2xl font-bold text-green mt-2">
-            {(matchup.home_win_prob * 100).toFixed(1)}%
-          </p>
-          {matchup.home_elo && (
-            <p className="text-xs text-text-secondary mt-1">
-              Elo: {Math.round(matchup.home_elo)}
+    <div className="px-5 py-3 border-t border-border/50 bg-surface-hover/20">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-center">
+        {m.predicted_spread != null && (
+          <div>
+            <p className="text-xs text-text-muted uppercase">Spread</p>
+            <p className="text-sm font-mono font-bold text-text-primary">
+              {m.predicted_spread > 0 ? '+' : ''}{m.predicted_spread.toFixed(1)}
             </p>
-          )}
-        </div>
-        <div className="flex flex-col items-center justify-center">
-          <div className="w-10 h-10 rounded-full bg-surface-hover flex items-center justify-center">
-            <span className="text-xs font-bold text-text-muted">VS</span>
           </div>
-          <p className="text-xs text-text-muted mt-2">
-            Spread: <span className="font-mono text-text-primary">{matchup.spread > 0 ? '+' : ''}{matchup.spread.toFixed(1)}</span>
-          </p>
-        </div>
-        <div>
-          <p className="text-lg font-bold text-text-primary">{matchup.away_team}</p>
-          <p className="text-xs text-text-muted">Away</p>
-          <p className="text-2xl font-bold text-cyan mt-2">
-            {(matchup.away_win_prob * 100).toFixed(1)}%
-          </p>
-          {matchup.away_elo && (
-            <p className="text-xs text-text-secondary mt-1">
-              Elo: {Math.round(matchup.away_elo)}
-            </p>
-          )}
-        </div>
+        )}
+        {m.home_elo != null && (
+          <div>
+            <p className="text-xs text-text-muted uppercase">Home Elo</p>
+            <p className="text-sm font-mono font-bold text-text-primary">{Math.round(m.home_elo)}</p>
+          </div>
+        )}
+        {m.away_elo != null && (
+          <div>
+            <p className="text-xs text-text-muted uppercase">Away Elo</p>
+            <p className="text-sm font-mono font-bold text-text-primary">{Math.round(m.away_elo)}</p>
+          </div>
+        )}
+        {m.confidence != null && (
+          <div>
+            <p className="text-xs text-text-muted uppercase">Confidence</p>
+            <p className="text-sm font-mono font-bold text-accent">{(m.confidence * 100).toFixed(0)}%</p>
+          </div>
+        )}
       </div>
-    </Card>
+    </div>
   )
 }

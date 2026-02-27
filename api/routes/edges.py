@@ -63,7 +63,18 @@ def scan_edges(sport: str = "nfl"):
             })
 
     edges.sort(key=lambda e: e["abs_edge"], reverse=True)
-    return {"sport": sport, "edges": edges, "total": len(edges)}
+    pos_edges = [e for e in edges if e["edge"] > 0]
+    return {
+        "sport": sport,
+        "edges": edges,
+        "total": len(edges),
+        "summary": {
+            "total_edges": len(edges),
+            "avg_edge": round(sum(e["abs_edge"] for e in edges) / max(len(edges), 1), 4),
+            "max_edge": round(max((e["abs_edge"] for e in edges), default=0), 4),
+            "positive_edges": len(pos_edges),
+        },
+    }
 
 
 @router.get("/edges/summary")

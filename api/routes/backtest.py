@@ -1,29 +1,31 @@
-"""Backtest endpoints."""
+"""Backtest endpoints — run historical validation of the Elo model."""
 
 from __future__ import annotations
-
-from datetime import datetime, timezone
 
 from fastapi import APIRouter
 
 from models.calibration import brier_score, calibration_curve
-from models.elo import EloModel
 
 router = APIRouter(tags=["backtest"])
 
-_backtest_cache: dict[str, dict] = {}
+_cache: dict[str, dict] = {}
 
 
 @router.get("/backtest/nfl")
-def run_nfl_backtest(seasons: str = "2020-2024"):
-    """Run NFL Elo backtest and return results."""
-    cache_key = f"nfl_{seasons}"
-    if cache_key in _backtest_cache:
-        return _backtest_cache[cache_key]
+def run_nfl_backtest(seasons: str = "2021-2024"):
+    """Run the NFL Elo backtest on real historical data.
+
+    Downloads schedule data via nfl_data_py and evaluates the Elo model
+    out-of-sample (predict before update).
+    """
+    if seasons in _cache:
+        return _cache[seasons]
 
     import nfl_data_py as nfl
+    from datetime import datetime, timezone
     from core.enums import Sport
     from core.models import Game
+    from models.elo import EloModel, HOME_FIELD_ELO, expected_score
 
     parts = seasons.split("-")
     season_list = list(range(int(parts[0]), int(parts[-1]) + 1))
@@ -61,85 +63,79 @@ def run_nfl_backtest(seasons: str = "2020-2024"):
         except (ValueError, KeyError):
             continue
 
+    games.sort(key=lambda g: g.game_date)
+
     model = EloModel(sport="nfl")
+    hfa = HOME_FIELD_ELO.get("nfl", 48.0)
+
     predictions = []
     outcomes = []
-    per_game = []
-    sorted_games = sorted(games, key=lambda g: g.game_date)
+    recent_games = []
     current_season = None
+    season_preds: dict[int, list] = {}
+    season_outs: dict[int, list] = {}
 
-    for game in sorted_games:
+    for game in games:
         if current_season is not None and game.season != current_season:
             model.new_season()
         current_season = game.season
 
-        pred = model.predict(game)
-        p = pred.home_win_prob
-        o = 1.0 if game.home_score > game.away_score else 0.0
-        predictions.append(p)
-        outcomes.append(o)
+        home_elo = model.get_rating(game.home_team)
+        away_elo = model.get_rating(game.away_team)
+        pred = expected_score(home_elo + hfa, away_elo)
+        outcome = 1.0 if game.home_score > game.away_score else 0.0
 
-        per_game.append({
+        predictions.append(pred)
+        outcomes.append(outcome)
+
+        season_preds.setdefault(game.season, []).append(pred)
+        season_outs.setdefault(game.season, []).append(outcome)
+
+        correct = (pred > 0.5 and outcome == 1.0) or (pred < 0.5 and outcome == 0.0)
+        recent_games.append({
             "game_id": game.game_id,
             "season": game.season,
-            "week": game.week,
+            "week": game.week or 0,
             "home": game.home_team,
             "away": game.away_team,
             "home_score": game.home_score,
             "away_score": game.away_score,
-            "pred": round(p, 4),
-            "outcome": o,
-            "correct": (p > 0.5 and o == 1.0) or (p < 0.5 and o == 0.0),
+            "pred": round(pred, 4),
+            "outcome": outcome,
+            "correct": correct,
         })
 
         model.update(game)
 
     bs = brier_score(predictions, outcomes)
-    curve = calibration_curve(predictions, outcomes, n_bins=10)
+    acc = sum(1 for p, o in zip(predictions, outcomes)
+              if (p > 0.5 and o == 1.0) or (p < 0.5 and o == 0.0)) / max(len(predictions), 1)
 
-    correct = sum(1 for g in per_game if g["correct"])
-    accuracy = correct / len(per_game) if per_game else 0
+    cal_curve = calibration_curve(predictions, outcomes, n_bins=10)
+    cal_points = [
+        {"predicted": c["predicted_avg"], "actual": c["actual_avg"], "count": int(c["count"])}
+        for c in cal_curve
+    ]
 
-    # Per-season metrics
     season_metrics = {}
-    by_season: dict[int, tuple[list, list]] = {}
-    for g, p, o in zip(sorted_games, predictions, outcomes):
-        s = g.season
-        if s not in by_season:
-            by_season[s] = ([], [])
-        by_season[s][0].append(p)
-        by_season[s][1].append(o)
-
-    for s, (ps, os) in sorted(by_season.items()):
-        c = sum(1 for p, o in zip(ps, os) if (p > 0.5 and o == 1.0) or (p < 0.5 and o == 0.0))
-        season_metrics[str(s)] = {
-            "brier": round(brier_score(ps, os), 4),
-            "accuracy": round(c / len(ps), 4),
-            "games": len(ps),
-        }
-
-    # Elo history for chart (sample every 10 games)
-    rankings = model.leaderboard(min_games=10)
+    for s in sorted(season_preds.keys()):
+        sp, so = season_preds[s], season_outs[s]
+        s_bs = brier_score(sp, so)
+        s_acc = sum(1 for p, o in zip(sp, so)
+                    if (p > 0.5 and o == 1.0) or (p < 0.5 and o == 0.0)) / max(len(sp), 1)
+        season_metrics[str(s)] = {"brier": round(s_bs, 4), "accuracy": round(s_acc, 4), "games": len(sp)}
 
     result = {
         "sport": "nfl",
         "seasons": season_list,
-        "total_games": len(per_game),
+        "total_games": len(predictions),
         "brier_score": round(bs, 4),
-        "accuracy": round(accuracy, 4),
-        "calibration_curve": [
-            {
-                "bin": round(b["bin_center"], 2),
-                "predicted": round(b["predicted_avg"], 4),
-                "actual": round(b["actual_avg"], 4),
-                "count": int(b["count"]),
-            }
-            for b in curve
-        ],
+        "accuracy": round(acc, 4),
+        "calibration_curve": cal_points,
         "season_metrics": season_metrics,
-        "rankings": rankings[:15],
-        "recent_games": per_game[-50:],
+        "rankings": model.leaderboard(min_games=1),
+        "recent_games": recent_games[-20:],
     }
 
-    _backtest_cache[cache_key] = result
+    _cache[seasons] = result
     return result

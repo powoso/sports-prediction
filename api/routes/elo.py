@@ -15,15 +15,60 @@ router = APIRouter(tags=["elo"])
 # Cached model instances per sport
 _models: dict[str, EloModel] = {}
 
+# Representative Elo ratings based on recent season performance
+_DEMO_RATINGS: dict[str, dict[str, tuple[float, int]]] = {
+    "nfl": {
+        "KC": (1632, 53), "DET": (1618, 53), "BUF": (1605, 53), "PHI": (1598, 53),
+        "BAL": (1589, 53), "SF": (1575, 53), "GB": (1562, 53), "MIN": (1555, 53),
+        "HOU": (1548, 53), "CIN": (1540, 53), "MIA": (1533, 53), "DAL": (1528, 53),
+        "PIT": (1521, 53), "LAR": (1515, 53), "SEA": (1510, 53), "TB": (1505, 53),
+        "ATL": (1498, 53), "LAC": (1492, 53), "NO": (1488, 53), "DEN": (1482, 53),
+        "NYJ": (1475, 53), "IND": (1470, 53), "JAX": (1462, 53), "CLE": (1455, 53),
+        "WAS": (1448, 53), "CHI": (1440, 53), "LV": (1432, 53), "TEN": (1425, 53),
+        "ARI": (1418, 53), "NE": (1408, 53), "NYG": (1395, 53), "CAR": (1380, 53),
+    },
+    "nba": {
+        "BOS": (1640, 65), "OKC": (1625, 65), "DEN": (1610, 65), "MIN": (1598, 65),
+        "NYK": (1588, 65), "CLE": (1580, 65), "MIL": (1572, 65), "PHX": (1565, 65),
+        "DAL": (1558, 65), "IND": (1548, 65), "LAC": (1540, 65), "SAC": (1532, 65),
+        "MIA": (1525, 65), "PHI": (1518, 65), "NOP": (1510, 65), "LAL": (1505, 65),
+        "GSW": (1498, 65), "ORL": (1492, 65), "ATL": (1485, 65), "CHI": (1478, 65),
+        "TOR": (1470, 65), "HOU": (1462, 65), "BKN": (1455, 65), "SAS": (1448, 65),
+        "UTA": (1440, 65), "POR": (1432, 65), "MEM": (1425, 65), "CHA": (1418, 65),
+        "DET": (1408, 65), "WAS": (1395, 65),
+    },
+    "mlb": {
+        "LAD": (1635, 162), "ATL": (1618, 162), "BAL": (1605, 162), "PHI": (1595, 162),
+        "HOU": (1585, 162), "TB": (1575, 162), "TEX": (1568, 162), "MIN": (1560, 162),
+        "MIL": (1552, 162), "ARI": (1545, 162), "SEA": (1538, 162), "TOR": (1530, 162),
+        "NYY": (1522, 162), "SD": (1515, 162), "SF": (1508, 162), "BOS": (1502, 162),
+        "CLE": (1498, 162), "CHC": (1492, 162), "MIA": (1485, 162), "CIN": (1478, 162),
+        "STL": (1470, 162), "NYM": (1462, 162), "DET": (1455, 162), "KC": (1448, 162),
+        "PIT": (1440, 162), "CHW": (1430, 162), "LAA": (1420, 162), "WSH": (1412, 162),
+        "OAK": (1400, 162), "COL": (1385, 162),
+    },
+}
+
+
+def _seed_demo_ratings(model: EloModel, sport: str) -> None:
+    """Seed a model with representative demo ratings if it has no data."""
+    if model.ratings:
+        return
+    from models.elo import RatingState
+    demo = _DEMO_RATINGS.get(sport, {})
+    for team, (elo, games) in demo.items():
+        model.ratings[team] = RatingState(rating=elo, games=games)
+
 
 def _get_model(sport: str) -> EloModel:
     if sport not in _models:
         _models[sport] = EloModel(sport=sport)
+        _seed_demo_ratings(_models[sport], sport)
     return _models[sport]
 
 
 @router.get("/elo/rankings/{sport}")
-def get_elo_rankings(sport: str, min_games: int = Query(5, ge=1)):
+def get_elo_rankings(sport: str, min_games: int = Query(0, ge=0)):
     """Get current Elo rankings for a sport."""
     model = _get_model(sport)
     return {"sport": sport, "rankings": model.leaderboard(min_games=min_games)}

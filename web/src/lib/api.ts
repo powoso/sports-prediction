@@ -14,6 +14,7 @@ export const api = {
   predictMatchup: (sport: string, home: string, away: string) =>
     fetchJson<MatchupPrediction>(`/elo/predict?sport=${sport}&home=${home}&away=${away}`),
   matchups: (sport: string) => fetchJson<{ matchups: Matchup[] }>(`/predictions/matchups?sport=${sport}`),
+  predictMatchups: (sport: string) => fetchJson<{ matchups: Matchup[] }>(`/predictions/matchups?sport=${sport}`),
   teams: (sport: string) => fetchJson<{ teams: TeamInfo[] }>(`/predictions/teams?sport=${sport}`),
   scanEdges: (sport: string) => fetchJson<{ edges: EdgeItem[] }>(`/edges/scan?sport=${sport}`),
   edgeSummary: () => fetchJson<EdgeSummary>('/edges/summary'),
@@ -37,6 +38,7 @@ export interface MatchupPrediction {
 }
 
 export interface Matchup extends MatchupPrediction {
+  game_id: string;
   home_name: string;
   away_name: string;
   home_city: string;
